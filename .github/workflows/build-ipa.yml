@@ -1,0 +1,44 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Archive (Unsigned)
+        run: |
+          xcodebuild archive \
+            -project SmartisanStyleNotes.xcodeproj \
+            -scheme SmartisanStyleNotes \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/SmartisanStyleNotes.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/SmartisanStyleNotes.xcarchive/Products/Applications/*.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../../SmartisanStyleNotes-unsigned.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartisanStyleNotes-ipa
+          path: SmartisanStyleNotes-unsigned.ipa
+          if-no-files-found: error
