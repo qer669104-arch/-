@@ -8,3 +8,8 @@
 
 构建：GitHub Actions 未签名 archive，产物 SmartisanStyleNotes-ipa，
 下载后用 Feather 免费证书签名安装（7 天重签）。
+
+v3 动效（参考 halfxai 推荐的 8 个开源 UI 动效库，SwiftUI 原生等价实现）：
+Liquid Glass 玻璃悬浮按钮/状态栏、Motion 弹簧布局让位、NumberFlow 字数滚动、
+dnd kit 长按拖拽排序（sortOrder 持久化）、Animate UI 回弹预览开关、
+React Bits 逐字入场、Magic UI 复制/保存微交互、Bézier 统一缓动曲线。

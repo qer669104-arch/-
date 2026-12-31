@@ -5,6 +5,7 @@ struct WidgetNote: Decodable {
     var title: String
     var body: String
     var pinned: Bool
+    var sortOrder: Double?
     var updatedAt: Date
 
     var displayTitle: String {
@@ -55,6 +56,8 @@ struct Provider: TimelineProvider {
         guard let notes = try? decoder.decode([WidgetNote].self, from: data) else { return nil }
         return notes.sorted {
             if $0.pinned != $1.pinned { return $0.pinned && !$1.pinned }
+            let a = $0.sortOrder ?? 0, b = $1.sortOrder ?? 0
+            if a != b { return a < b }
             return $0.updatedAt > $1.updatedAt
         }.first
     }

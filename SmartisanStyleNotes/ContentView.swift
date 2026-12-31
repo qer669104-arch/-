@@ -1,13 +1,19 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var store: NoteStore
     @State private var query = ""
     @State private var path: [UUID] = []
+    @State private var dragging: Note?
+
+    private var searching: Bool {
+        !query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     private var filtered: [Note] {
         let all = store.sorted
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return all }
+        guard searching else { return all }
         return all.filter {
             $0.title.localizedCaseInsensitiveContains(query)
                 || $0.body.localizedCaseInsensitiveContains(query)
@@ -21,48 +27,89 @@ struct ContentView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 14) {
-                        ForEach(filtered) { note in
-                            Button {
-                                path.append(note.id)
-                            } label: {
-                                NoteCard(note: note)
-                            }
-                            .buttonStyle(CardButtonStyle())
-                            .contextMenu {
-                                Button {
-                                    store.togglePin(note)
-                                } label: {
-                                    Label(note.pinned ? "取消置顶" : "置顶",
-                                          systemImage: note.pinned ? "pin.slash" : "pin")
+                        if !searching {
+                            // React Bits 逐字入场 + NumberFlow 便签数滚动
+                            HStack(alignment: .firstTextBaseline) {
+                                StaggeredText(text: "把日子，写得好看一点", size: 15)
+                                Spacer()
+                                HStack(spacing: 2) {
+                                    RollingNumber(value: store.notes.count)
+                                    Text("张")
                                 }
-                                Button(role: .destructive) {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                        store.delete(note)
+                                .font(.system(size: 13, design: .serif))
+                                .foregroundStyle(Paper.ink.opacity(0.45))
+                            }
+                            .padding(.horizontal, 4)
+                        }
+
+                        ForEach(filtered) { note in
+                            ZStack(alignment: .topTrailing) {
+                                Button {
+                                    path.append(note.id)
+                                } label: {
+                                    NoteCard(note: note)
+                                }
+                                .buttonStyle(CardButtonStyle())
+
+                                // 置顶/删除放进可见菜单，把长按让给拖拽排序
+                                Menu {
+                                    Button {
+                                        withAnimation(Motion.spring) {
+                                            store.togglePin(note)
+                                        }
+                                    } label: {
+                                        Label(note.pinned ? "取消置顶" : "置顶",
+                                              systemImage: note.pinned ? "pin.slash" : "pin")
+                                    }
+                                    Button(role: .destructive) {
+                                        withAnimation(Motion.spring) {
+                                            store.delete(note)
+                                        }
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
                                     }
                                 } label: {
-                                    Label("删除", systemImage: "trash")
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Paper.ink.opacity(0.4))
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Rectangle())
                                 }
+                                .padding(.top, 8)
+                                .padding(.trailing, 8)
                             }
+                            // Motion 弹簧布局：增删/置顶/让位时卡片滑到新位置
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 0.92).combined(with: .opacity),
+                                removal: .scale(scale: 0.94).combined(with: .opacity)))
+                            .opacity(dragging?.id == note.id ? 0.55 : 1)
+                            .scaleEffect(dragging?.id == note.id ? 1.02 : 1)
+                            .animation(Motion.bouncy, value: dragging?.id)
+                            // dnd kit 式拖拽：长按拖起，相邻项提前让位（搜索时禁用）
+                            .noteDrag(note: note, dragging: $dragging,
+                                      store: store, enabled: !searching)
                         }
 
                         if filtered.isEmpty {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 12) {
                                 Image(systemName: "note.text")
                                     .font(.system(size: 40))
                                     .foregroundStyle(Paper.ink.opacity(0.3))
-                                Text(query.isEmpty ? "还没有便签，点右下角写一张" : "没有找到相关便签")
-                                    .font(.system(size: 15, design: .serif))
-                                    .foregroundStyle(Paper.ink.opacity(0.5))
+                                StaggeredText(
+                                    text: searching ? "没有找到相关便签" : "还没有便签，点右下角写一张",
+                                    size: 15)
                             }
                             .padding(.top, 80)
+                            .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
                     .padding(.bottom, 110)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.85), value: filtered.map(\.id))
+                    .animation(Motion.spring, value: filtered.map(\.id))
                 }
 
+                // Liquid Glass 悬浮新建按钮
                 Button {
                     let note = store.create()
                     path.append(note.id)
@@ -72,6 +119,7 @@ struct ContentView: View {
                         .foregroundStyle(Paper.accent)
                         .frame(width: 62, height: 62)
                 }
+                .buttonStyle(PressBounceStyle())
                 .glassCapsule()
                 .padding(.trailing, 22)
                 .padding(.bottom, 24)
@@ -90,6 +138,64 @@ struct ContentView: View {
     }
 }
 
+/// dnd kit 式拖拽的挂载点：长按拖起卡片，拖到目标卡片上时它提前让位。
+struct NoteDragModifier: ViewModifier {
+    let note: Note
+    @Binding var dragging: Note?
+    let store: NoteStore
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .onDrag {
+                    dragging = note
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    return NSItemProvider(object: note.id.uuidString as NSString)
+                }
+                .onDrop(of: [.text],
+                        delegate: NoteDropDelegate(target: note,
+                                                   dragging: $dragging,
+                                                   store: store))
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func noteDrag(note: Note, dragging: Binding<Note?>,
+                  store: NoteStore, enabled: Bool) -> some View {
+        modifier(NoteDragModifier(note: note, dragging: dragging,
+                                  store: store, enabled: enabled))
+    }
+}
+
+struct NoteDropDelegate: DropDelegate {
+    let target: Note
+    @Binding var dragging: Note?
+    let store: NoteStore
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging.id != target.id,
+              dragging.pinned == target.pinned else { return }
+        // 相邻项提前让位：进入目标区域就弹簧滑开，松手自然落位
+        withAnimation(Motion.spring) {
+            store.move(draggedID: dragging.id, before: target.id)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        withAnimation(Motion.bouncy) { dragging = nil }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        return true
+    }
+}
+
 struct NoteCard: View {
     let note: Note
 
@@ -101,11 +207,13 @@ struct NoteCard: View {
                     .foregroundStyle(Paper.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .padding(.trailing, 30)
                 Spacer()
                 if note.pinned {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(Paper.accent)
+                        .padding(.trailing, 26)
                 }
             }
             Text(note.preview)
@@ -116,7 +224,11 @@ struct NoteCard: View {
             HStack {
                 Text(note.updatedAt.noteStamp)
                 Spacer()
-                Text("\(note.wordCount) 字")
+                // NumberFlow：字数逐位滚动
+                HStack(spacing: 2) {
+                    RollingNumber(value: note.wordCount)
+                    Text("字")
+                }
             }
             .font(.system(size: 12))
             .foregroundStyle(Paper.ink.opacity(0.42))
@@ -134,6 +246,6 @@ struct CardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
+            .animation(Motion.press, value: configuration.isPressed)
     }
 }
